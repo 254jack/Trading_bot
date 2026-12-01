@@ -78,6 +78,6 @@ def test_trailing_stop_respects_larger_freeze_level():
     info = SimpleNamespace(digits=2, point=0.01, trade_tick_size=0.01,
                            trade_stops_level=10, trade_freeze_level=200)
 
-    stop = _trailing_stop_price(FakeMT5, position, "XAUUSD", tick, info, 100.0)
+    stop = _trailing_stop_price(FakeMT5, position, "XAUUSD", tick, info, 250.0)
 
     assert stop == 101.99
