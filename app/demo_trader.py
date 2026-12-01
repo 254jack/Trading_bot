@@ -1,6 +1,6 @@
 """Opt-in, demo-account-only XAUUSD execution loop."""
 from __future__ import annotations
-from datetime import datetime, time, timezone
+from datetime import datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 import sys
 import math
@@ -207,6 +207,65 @@ def _manage_trailing_stops(mt5, symbol: str) -> None:
               f"approx. price P/L protected=+{locked:.2f} USD; fixed TP disabled.")
 
 
+
+def _detect_closed_bot_positions(mt5, symbol: str, previous_tickets: set[int]) -> set[int]:
+    """Report bot positions that disappeared from MT5, including SL-triggered exits.
+
+    MT5's live positions list is authoritative for whether exposure remains.
+    Deal history explains why a previously open bot position disappeared.
+    """
+    positions = mt5.positions_get(symbol=symbol)
+    if positions is None:
+        raise MT5Error(f"Could not reconcile open positions: {mt5.last_error()}")
+    current_bot_tickets = {
+        int(p.ticket) for p in positions if getattr(p, "magic", None) == MAGIC
+    }
+    closed_tickets = previous_tickets - current_bot_tickets
+    if closed_tickets:
+        now = datetime.now(timezone.utc)
+        deals = mt5.history_deals_get(now - timedelta(days=7), now)
+        if deals is None:
+            raise MT5Error(f"Could not inspect deal history after a position closed: {mt5.last_error()}")
+        for ticket in sorted(closed_tickets):
+            exits = [
+                deal for deal in deals
+                if int(getattr(deal, "position_id", 0)) == ticket
+                and getattr(deal, "magic", None) == MAGIC
+                and getattr(deal, "entry", None) in (
+                    getattr(mt5, "DEAL_ENTRY_OUT", 1),
+                    getattr(mt5, "DEAL_ENTRY_OUT_BY", 3),
+                    getattr(mt5, "DEAL_ENTRY_INOUT", 2),
+                )
+            ]
+            if exits:
+                net = sum(
+                    float(getattr(d, "profit", 0.0))
+                    + float(getattr(d, "commission", 0.0))
+                    + float(getattr(d, "swap", 0.0))
+                    + float(getattr(d, "fee", 0.0))
+                    for d in exits
+                )
+                stop_reason = getattr(mt5, "DEAL_REASON_SL", 4)
+                if any(getattr(d, "reason", None) == stop_reason for d in exits):
+                    print(f"TRADE CLOSED BY PROTECTED STOP: ticket={ticket}; "
+                          f"realised net={net:+.2f} USD.")
+                else:
+                    print(f"TRADE CLOSED: ticket={ticket}; realised net={net:+.2f} USD.")
+            else:
+                print(f"TRADE NO LONGER OPEN: ticket={ticket}; MT5 no longer lists this bot position.")
+        if not positions:
+            print("POSITION CLEAR: MT5 confirms there are no open positions on this gold symbol. "
+                  "The bot can evaluate the next completed candle for a new entry.")
+        else:
+            remaining = ", ".join(
+                f"ticket={getattr(p, 'ticket', 'unknown')} "
+                f"owner={'THIS BOT' if getattr(p, 'magic', None) == MAGIC else 'MANUAL/OTHER EA'}"
+                for p in positions
+            )
+            print("POSITION STILL ACTIVE: new entries remain blocked until every XAUUSD position closes. "
+                  + remaining)
+    return current_bot_tickets
+
 def _filling_mode(mt5, info):
     flags = int(getattr(info, "filling_mode", 0))
     if flags & getattr(mt5, "SYMBOL_FILLING_IOC", 2):
@@ -357,9 +416,19 @@ def main() -> int:
             timeframe_seconds = {"M5": 300, "M15": 900, "M30": 1800,
                 "H1": 3600, "H4": 14400, "D1": 86400}[settings.timeframe]
             last_checked_candle = None
+            initial_positions = mt5.positions_get(symbol=symbol)
+            if initial_positions is None:
+                raise MT5Error(f"Could not inspect positions at startup: {mt5.last_error()}")
+            tracked_bot_tickets = {
+                int(p.ticket) for p in initial_positions
+                if getattr(p, "magic", None) == MAGIC
+            }
             while True:
                 account = client.account_summary()
                 _manage_trailing_stops(mt5, symbol)
+                tracked_bot_tickets = _detect_closed_bot_positions(
+                    mt5, symbol, tracked_bot_tickets
+                )
                 if account["equity"] <= floor:
                     print(f"MAXIMUM CUMULATIVE LOSS REACHED: equity {account['equity']:.2f}; floor {floor:.2f}. Bot stopped.")
                     break
