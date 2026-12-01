@@ -441,6 +441,15 @@ def main() -> int:
                     last_checked_candle = candle_epoch
                     print(f"\nChecking completed candle: {frame.iloc[-2]['time']}")
                     _try_trade(mt5, client, settings, symbol, candle_epoch + timeframe_seconds)
+                # Refresh after entry evaluation so a newly opened position is
+                # tracked on the very next polling cycle.
+                live_positions = mt5.positions_get(symbol=symbol)
+                if live_positions is None:
+                    raise MT5Error(f"Could not refresh position tracking: {mt5.last_error()}")
+                tracked_bot_tickets = {
+                    int(p.ticket) for p in live_positions
+                    if getattr(p, "magic", None) == MAGIC
+                }
                 time_module.sleep(settings.poll_seconds)
     except KeyboardInterrupt:
         print("\nDemo trader stopped by user. Any open position retains its broker-side SL; "
