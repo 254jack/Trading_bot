@@ -34,8 +34,22 @@ def _already_traded_this_candle(mt5, candle_epoch: int) -> bool:
         raise MT5Error(f"Could not read order history: {mt5.last_error()}")
     return any(getattr(o, "magic", None) == MAGIC and int(getattr(o, "time_setup", 0)) >= candle_epoch for o in orders)
 
-def _normalise_price(price: float, digits: int) -> float:
-    return round(price, digits)
+def _normalise_price(price: float, info, direction: str = "nearest") -> float:
+    """Align a price to the broker's tradable tick size, not just display digits."""
+    digits = int(info.digits)
+    tick_size = float(getattr(info, "trade_tick_size", 0.0) or info.point)
+    if not math.isfinite(tick_size) or tick_size <= 0:
+        raise MT5Error("Invalid broker trade tick size")
+    scaled = price / tick_size
+    if direction == "down":
+        units = math.floor(scaled + 1e-10)
+    elif direction == "up":
+        units = math.ceil(scaled - 1e-10)
+    elif direction == "nearest":
+        units = round(scaled)
+    else:
+        raise ValueError(f"Unsupported price rounding direction: {direction}")
+    return round(units * tick_size, digits)
 
 
 TRAILING_TRIGGER_USD = 2.00
@@ -172,10 +186,25 @@ def _manage_trailing_stops(mt5, symbol: str) -> None:
                   f"retcode={getattr(result, 'retcode', None)}; "
                   f"comment={getattr(result, 'comment', None)}; last_error={mt5.last_error()}")
             continue
-        locked = _profit_at_close_price(mt5, position, symbol, new_stop)
+        refreshed = mt5.positions_get(symbol=symbol)
+        if refreshed is None:
+            print(f"TRAILING VERIFY FAILED: ticket={position.ticket}; MT5 accepted the request "
+                  f"but the position could not be re-read: {mt5.last_error()}")
+            continue
+        confirmed = next((p for p in refreshed if int(p.ticket) == int(position.ticket)), None)
+        if confirmed is None:
+            print(f"TRAILING VERIFY FAILED: ticket={position.ticket}; position was not returned after modification.")
+            continue
+        actual_stop = float(getattr(confirmed, "sl", 0.0))
+        tolerance = max(float(info.point), float(getattr(info, "trade_tick_size", 0.0) or info.point)) / 2
+        if abs(actual_stop - new_stop) > tolerance:
+            print(f"TRAILING VERIFY FAILED: ticket={position.ticket}; requested SL={new_stop:.{int(info.digits)}f}, "
+                  f"broker reports SL={actual_stop:.{int(info.digits)}f}.")
+            continue
+        locked = _profit_at_close_price(mt5, confirmed, symbol, actual_stop)
         print(f"TRAILING STOP UPDATED: ticket={position.ticket}; floating=+{floating_profit:.2f} USD; "
-              f"SL={new_stop:.{int(info.digits)}f}; approx. price P/L protected=+{locked:.2f} USD; "
-              "fixed TP disabled.")
+              f"confirmed SL={actual_stop:.{int(info.digits)}f}; "
+              f"approx. price P/L protected=+{locked:.2f} USD; fixed TP disabled.")
 
 
 def _filling_mode(mt5, info):
@@ -225,7 +254,7 @@ def _try_trade(mt5, client, settings, symbol: str, last_candle_epoch: int) -> No
     entry = float(tick.ask if is_buy else tick.bid)
     stop_distance = signal.atr * 0.5
     stop = entry - stop_distance if is_buy else entry + stop_distance
-    # $5 max estimated risk per position, further capped by remaining room above $20.
+    # Cap each position's broker-calculated stop risk by the configured budget and remaining equity room.
     remaining_loss = account["equity"] - floor
     cash_budget = min(settings.max_trade_risk_usd, remaining_loss)
     if cash_budget <= 0:
@@ -250,7 +279,7 @@ def _try_trade(mt5, client, settings, symbol: str, last_candle_epoch: int) -> No
         print(f"REJECTED: {size.reason}. No order was sent.")
         return
     digits = int(info.digits)
-    stop = _normalise_price(stop, digits)
+    stop = _normalise_price(stop, info, "down" if is_buy else "up")
     min_stop = float(getattr(info, "trade_stops_level", 0)) * float(info.point)
     if abs(entry - stop) < min_stop:
         print("REJECTED: calculated stop is inside the broker's minimum stop distance.")
@@ -264,7 +293,7 @@ def _try_trade(mt5, client, settings, symbol: str, last_candle_epoch: int) -> No
     # progressively adjusts the broker-side SL as the position gains.
     request = {"action": mt5.TRADE_ACTION_DEAL, "symbol": symbol, "volume": size.volume,
         "type": order_type,
-        "price": _normalise_price(entry, digits), "sl": stop, "tp": 0.0,
+        "price": _normalise_price(entry, info), "sl": stop, "tp": 0.0,
         "deviation": 30, "magic": MAGIC, "comment": COMMENT,
         "type_time": mt5.ORDER_TIME_GTC, "type_filling": _filling_mode(mt5, info)}
     checked = mt5.order_check(request)
