@@ -45,3 +45,39 @@ def test_trailing_stop_waits_until_broker_minimum_distance_allows_it():
     stop = _trailing_stop_price(FakeMT5, position, "XAUUSD", tick, info, 0.0)
 
     assert stop is None
+
+
+
+def test_buy_uses_best_legal_stop_when_requested_lock_is_unreachable():
+    position = SimpleNamespace(type=FakeMT5.POSITION_TYPE_BUY, volume=1.0, price_open=100.0)
+    tick = SimpleNamespace(bid=103.0, ask=103.1)
+    info = SimpleNamespace(digits=2, point=0.01, trade_tick_size=0.01,
+                           trade_stops_level=100, trade_freeze_level=0)
+
+    stop = _trailing_stop_price(FakeMT5, position, "XAUUSD", tick, info, 250.0)
+
+    assert stop == 101.99
+    assert FakeMT5.order_calc_profit(FakeMT5.ORDER_TYPE_BUY, "XAUUSD", 1.0, 100.0, stop) > 0
+
+
+def test_sell_uses_best_legal_stop_when_requested_lock_is_unreachable():
+    position = SimpleNamespace(type=FakeMT5.POSITION_TYPE_SELL, volume=1.0, price_open=100.0)
+    tick = SimpleNamespace(bid=96.9, ask=97.0)
+    info = SimpleNamespace(digits=2, point=0.01, trade_tick_size=0.01,
+                           trade_stops_level=100, trade_freeze_level=0)
+
+    stop = _trailing_stop_price(FakeMT5, position, "XAUUSD", tick, info, 250.0)
+
+    assert stop == 98.01
+    assert FakeMT5.order_calc_profit(FakeMT5.ORDER_TYPE_SELL, "XAUUSD", 1.0, 100.0, stop) > 0
+
+
+def test_trailing_stop_respects_larger_freeze_level():
+    position = SimpleNamespace(type=FakeMT5.POSITION_TYPE_BUY, volume=1.0, price_open=100.0)
+    tick = SimpleNamespace(bid=104.0, ask=104.1)
+    info = SimpleNamespace(digits=2, point=0.01, trade_tick_size=0.01,
+                           trade_stops_level=10, trade_freeze_level=200)
+
+    stop = _trailing_stop_price(FakeMT5, position, "XAUUSD", tick, info, 100.0)
+
+    assert stop == 101.99
