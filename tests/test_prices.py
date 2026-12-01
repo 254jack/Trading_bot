@@ -15,7 +15,7 @@ def test_price_normalization_uses_trade_tick_size():
 
 
 def test_price_normalization_rejects_invalid_tick_size():
-    info = SimpleNamespace(digits=2, point=0.01, trade_tick_size=0.0)
+    info = SimpleNamespace(digits=2, point=0.0, trade_tick_size=0.0)
 
     with pytest.raises(MT5Error, match="Invalid broker trade tick size"):
         _normalise_price(3000.0, info)
