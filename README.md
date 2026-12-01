@@ -9,7 +9,7 @@ Defaults are for a dedicated USD $50 demo account:
 - Stop the bot if account equity reaches $20, $30 below the configured $50 starting balance.
 - Stop the bot when account balance reaches $300.
 - Estimated risk is capped at $5 per trade and further limited by remaining room above the $20 equity floor.
-- One open XAUUSD position at a time, spread filter, one entry per candle, mandatory broker-side SL and TP.
+- One open XAUUSD position at a time, spread filter, one entry per candle, and a mandatory broker-side Stop Loss. Fixed Take Profit is disabled; the bot manages exits by moving the broker-side Stop Loss.
 
 The $20 daily target is not guaranteed. A $5 per-trade cap is 10% of the initial $50 and is highly aggressive. Slippage, gaps, commissions, swaps, execution failures, or broker stop handling can cause actual losses to exceed estimates. The equity floor cannot guarantee a maximum loss during fast markets.
 
@@ -33,8 +33,8 @@ Copy-Item .env.example .env
 
 Set the exact broker symbol in .env if it has a suffix. To enable demo orders set TRADING_MODE=DEMO, ENABLE_DEMO_TRADING=true, REQUIRE_DEMO_ACCOUNT=true, then run python -m app.demo_trader. The bot evaluates completed candles and does not force entries. Press Ctrl+C to stop.
 
-## Strategy
+## Strategy and trade management
 
-Experimental EMA 20/50 trend alignment, RSI 14 momentum, ATR 14 stop distance; completed candles only. Initial exits target 2R against a 1.5 ATR stop. This is not a proven profitable strategy.
+Experimental EMA 20/50 trend alignment, RSI 14 momentum, and ATR 14 stop distance; signals use completed candles only. The current entry code places an initial Stop Loss 0.5 ATR from the entry price. It does not place a fixed Take Profit. When floating profit reaches $2, the trailing manager aims to protect floating profit less a $1 giveback, subject to broker stop/freeze-distance rules. If the requested lock is not currently achievable, it uses the closest broker-permitted stop that still protects positive price P/L. All stop changes are checked against the broker's tick size and re-read from MT5 after modification. This is an experimental strategy, not a proven profitable system.
 
 Never commit .env, passwords, or tokens. No live trading mode is implemented.
