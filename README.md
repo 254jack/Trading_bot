@@ -8,10 +8,10 @@ Defaults are for a dedicated USD $50 demo account:
 - Stop opening trades for the day after $20 net realised profit from this bot.
 - Stop the bot if account equity reaches $20, $30 below the configured $50 starting balance.
 - Stop the bot when account balance reaches $300.
-- Estimated risk is capped at $5 per trade and further limited by remaining room above the $20 equity floor.
+- There is no fixed per-trade cash-risk cap. Position size is calculated using the broker's stop-loss P/L estimate and the account's remaining equity buffer above the $20 hard floor; a trade is rejected if its minimum volume would exceed that available buffer.
 - One open XAUUSD position at a time, spread filter, one entry per candle, and a mandatory broker-side Stop Loss. Fixed Take Profit is disabled; the bot manages exits by moving the broker-side Stop Loss.
 
-The $20 daily target is not guaranteed. A $5 per-trade cap is 10% of the initial $50 and is highly aggressive. Slippage, gaps, commissions, swaps, execution failures, or broker stop handling can cause actual losses to exceed estimates. The equity floor cannot guarantee a maximum loss during fast markets.
+The $20 daily target is not guaranteed. With no fixed per-trade cap, a single trade may use most or all of the remaining equity buffer above the hard floor. This is extremely aggressive. Slippage, gaps, commissions, swaps, execution failures, or broker stop handling can cause actual losses to exceed estimates. The equity floor cannot guarantee a maximum loss during fast markets.
 
 This configuration is for demo testing only and must not be copied to a live account.
 
