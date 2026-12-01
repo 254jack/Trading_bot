@@ -8,10 +8,10 @@ import time as time_module
 from app.config import load_settings
 from app.market_data import rates_to_frame
 from app.mt5_client import MT5Client, MT5Error
-from app.risk import calculate_position_size_from_profit
 from app.strategy import generate_signal
 MAGIC = 26111601
 COMMENT = "GOLD_DEMO_BOT"
+TRADE_VOLUME = 0.01
 
 def _daily_net_profit(mt5) -> float:
     """Today's realised net P/L for this bot, including trading costs."""
@@ -329,12 +329,21 @@ def _try_trade(mt5, client, settings, symbol: str, last_candle_epoch: int) -> No
     entry = float(tick.ask if is_buy else tick.bid)
     stop_distance = signal.atr * 0.5
     stop = entry - stop_distance if is_buy else entry + stop_distance
-    # There is no fixed per-trade cash cap. Size against the account's
-    # remaining equity buffer above the hard floor; the broker-calculated
-    # stop loss must fit inside that remaining buffer.
+    # Fixed volume: this must never be increased or dynamically resized.
+    # If the broker cannot accept exactly 0.01 lots, skip the trade.
+    volume_min = float(info.volume_min)
+    volume_max = float(info.volume_max)
+    volume_step = float(info.volume_step)
+    if (not math.isclose(TRADE_VOLUME / volume_step,
+                         round(TRADE_VOLUME / volume_step), abs_tol=1e-8)
+            or TRADE_VOLUME < volume_min - 1e-8
+            or TRADE_VOLUME > volume_max + 1e-8):
+        print(f"REJECTED: broker volume rules do not support the fixed {TRADE_VOLUME:.2f} lot size "
+              f"(min={volume_min:g}, max={volume_max:g}, step={volume_step:g}). No order was sent.")
+        return
+
     remaining_loss = account["equity"] - floor
-    cash_budget = remaining_loss
-    if cash_budget <= 0:
+    if remaining_loss <= 0:
         print("MAXIMUM CUMULATIVE LOSS REACHED: no equity buffer remains.")
         raise SystemExit(0)
     order_type = mt5.ORDER_TYPE_BUY if is_buy else mt5.ORDER_TYPE_SELL
@@ -348,12 +357,11 @@ def _try_trade(mt5, client, settings, symbol: str, last_candle_epoch: int) -> No
             raise RuntimeError(f"MT5 returned a non-loss value for the stop price: {result}")
         return abs(result)
 
-    size = calculate_position_size_from_profit(
-        volume_min=float(info.volume_min), volume_max=float(info.volume_max),
-        volume_step=float(info.volume_step), risk_budget_cash=cash_budget,
-        loss_at_stop=broker_stop_loss_cash)
-    if not size.accepted:
-        print(f"REJECTED: {size.reason}. No order was sent.")
+    verified_risk = broker_stop_loss_cash(TRADE_VOLUME)
+    if verified_risk > remaining_loss + 1e-8:
+        print(f"REJECTED: fixed {TRADE_VOLUME:.2f} lot stop risk {verified_risk:.2f} USD "
+              f"exceeds remaining equity buffer {remaining_loss:.2f} USD. "
+              "Volume will not be increased or reduced.")
         return
     digits = int(info.digits)
     stop = _normalise_price(stop, info, "down" if is_buy else "up")
@@ -361,14 +369,9 @@ def _try_trade(mt5, client, settings, symbol: str, last_candle_epoch: int) -> No
     if abs(entry - stop) < min_stop:
         print("REJECTED: calculated stop is inside the broker's minimum stop distance.")
         return
-    # Independently verify both monetary outcomes with the broker calculator.
-    verified_risk = broker_stop_loss_cash(size.volume)
-    if verified_risk > cash_budget + 1e-8:
-        print(f"REJECTED: broker-calculated stop risk {verified_risk:.2f} exceeds budget {cash_budget:.2f}.")
-        return
     # TP=0 disables a fixed broker-side take-profit. The trailing manager
     # progressively adjusts the broker-side SL as the position gains.
-    request = {"action": mt5.TRADE_ACTION_DEAL, "symbol": symbol, "volume": size.volume,
+    request = {"action": mt5.TRADE_ACTION_DEAL, "symbol": symbol, "volume": TRADE_VOLUME,
         "type": order_type,
         "price": _normalise_price(entry, info), "sl": stop, "tp": 0.0,
         "deviation": 30, "magic": MAGIC, "comment": COMMENT,
@@ -384,7 +387,7 @@ def _try_trade(mt5, client, settings, symbol: str, last_candle_epoch: int) -> No
     if result.retcode not in (mt5.TRADE_RETCODE_DONE, getattr(mt5, "TRADE_RETCODE_PLACED", -1)):
         print(f"ORDER REJECTED: retcode={result.retcode}, comment={result.comment}")
         return
-    print(f"DEMO ORDER {signal.side} accepted: ticket={result.order}, volume={size.volume:.2f}, "
+    print(f"DEMO ORDER {signal.side} accepted: ticket={result.order}, volume={TRADE_VOLUME:.2f}, "
         f"entry={entry:.{digits}f}, SL={stop:.{digits}f}, fixed TP=disabled, "
         f"broker-calculated risk={verified_risk:.2f} USD. Daily net={daily_profit:.2f}; "
         f"daily target={settings.daily_profit_target_usd:.2f}. Signal: {signal.reason}")
@@ -407,8 +410,7 @@ def main() -> int:
             floor = settings.starting_balance_usd - settings.max_cumulative_loss_usd
             print(f"DEMO TRADING ACTIVE | server={account['server']} | balance={account['balance']:.2f} "
                 f"| equity={account['equity']:.2f} USD | symbol={symbol} | timeframe={settings.timeframe}")
-            print("Position sizing: no fixed per-trade cash cap; broker-calculated stop risk "
-                "must fit within available equity above the hard floor.")
+            print(f"Fixed position size: {TRADE_VOLUME:.2f} lots on every trade; volume never scales with balance.")
             print(f"Small-account plan: daily realised net target USD {settings.daily_profit_target_usd:.2f}; "
                 f"hard equity floor USD {floor:.2f}; stop at balance USD {settings.target_balance_usd:.2f}.")
             print("Demo account only. Every order requires a broker-side SL; fixed TP is disabled. "
