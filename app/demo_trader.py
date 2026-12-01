@@ -254,11 +254,13 @@ def _try_trade(mt5, client, settings, symbol: str, last_candle_epoch: int) -> No
     entry = float(tick.ask if is_buy else tick.bid)
     stop_distance = signal.atr * 0.5
     stop = entry - stop_distance if is_buy else entry + stop_distance
-    # Cap each position's broker-calculated stop risk by the configured budget and remaining equity room.
+    # There is no fixed per-trade cash cap. Size against the account's
+    # remaining equity buffer above the hard floor; the broker-calculated
+    # stop loss must fit inside that remaining buffer.
     remaining_loss = account["equity"] - floor
-    cash_budget = min(settings.max_trade_risk_usd, remaining_loss)
+    cash_budget = remaining_loss
     if cash_budget <= 0:
-        print("MAXIMUM CUMULATIVE LOSS REACHED: no risk budget remains.")
+        print("MAXIMUM CUMULATIVE LOSS REACHED: no equity buffer remains.")
         raise SystemExit(0)
     order_type = mt5.ORDER_TYPE_BUY if is_buy else mt5.ORDER_TYPE_SELL
 
@@ -330,8 +332,9 @@ def main() -> int:
             floor = settings.starting_balance_usd - settings.max_cumulative_loss_usd
             print(f"DEMO TRADING ACTIVE | server={account['server']} | balance={account['balance']:.2f} "
                 f"| equity={account['equity']:.2f} USD | symbol={symbol} | timeframe={settings.timeframe}")
-            print(f"Small-account plan: max trade risk USD {settings.max_trade_risk_usd:.2f}; "
-                f"daily realised net target USD {settings.daily_profit_target_usd:.2f}; "
+            print("Position sizing: no fixed per-trade cash cap; broker-calculated stop risk "
+                "must fit within available equity above the hard floor.")
+            print(f"Small-account plan: daily realised net target USD {settings.daily_profit_target_usd:.2f}; "
                 f"hard equity floor USD {floor:.2f}; stop at balance USD {settings.target_balance_usd:.2f}.")
             print("Demo account only. Every order requires a broker-side SL; fixed TP is disabled. "
                   "Trailing protection starts at +$2 floating profit with a $1 giveback. Ctrl+C stops new entries.")
