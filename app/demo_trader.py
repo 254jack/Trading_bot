@@ -169,7 +169,8 @@ def _manage_trailing_stops(mt5, symbol: str) -> None:
         result = mt5.order_send(request)
         if result is None or result.retcode != mt5.TRADE_RETCODE_DONE:
             print(f"TRAILING UPDATE FAILED: ticket={position.ticket}; "
-                  f"response={getattr(result, 'comment', None) or mt5.last_error()}")
+                  f"retcode={getattr(result, 'retcode', None)}; "
+                  f"comment={getattr(result, 'comment', None)}; last_error={mt5.last_error()}")
             continue
         locked = _profit_at_close_price(mt5, position, symbol, new_stop)
         print(f"TRAILING STOP UPDATED: ticket={position.ticket}; floating=+{floating_profit:.2f} USD; "
