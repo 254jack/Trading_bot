@@ -16,7 +16,6 @@ class Settings:
     require_demo_account: bool
     trading_mode: str
     enable_demo_trading: bool
-    max_trade_risk_usd: float
     starting_balance_usd: float
     max_cumulative_loss_usd: float
     daily_profit_target_usd: float
@@ -37,15 +36,12 @@ def load_settings() -> Settings:
     mode = os.getenv("TRADING_MODE", "READ_ONLY").strip().upper()
     if mode not in {"READ_ONLY", "DEMO"}:
         raise ValueError("TRADING_MODE must be READ_ONLY or DEMO")
-    max_trade_risk = float(os.getenv("MAX_TRADE_RISK_USD", "5.00"))
     starting_balance = float(os.getenv("SMALL_ACCOUNT_START_BALANCE_USD", "50.00"))
     max_loss = float(os.getenv("MAX_CUMULATIVE_LOSS_USD", "30.00"))
     daily_target = float(os.getenv("DAILY_PROFIT_TARGET_USD", "20.00"))
     target_balance = float(os.getenv("SMALL_ACCOUNT_TARGET_BALANCE_USD", "300.00"))
     spread = float(os.getenv("MAX_SPREAD_PRICE", "0.50"))
     poll = int(os.getenv("POLL_SECONDS", "10"))
-    if max_trade_risk <= 0:
-        raise ValueError("MAX_TRADE_RISK_USD must be positive")
     if starting_balance <= 0 or not 0 < max_loss < starting_balance:
         raise ValueError("Cumulative loss must be positive and smaller than starting balance")
     if daily_target <= 0 or target_balance <= starting_balance:
@@ -53,5 +49,5 @@ def load_settings() -> Settings:
     if spread <= 0 or not 1 <= poll <= 300:
         raise ValueError("MAX_SPREAD_PRICE must be positive and POLL_SECONDS between 1 and 300")
     return Settings(path, symbol, timeframe, count, _bool("REQUIRE_DEMO_ACCOUNT", "true"),
-        mode, _bool("ENABLE_DEMO_TRADING"), max_trade_risk, starting_balance,
+        mode, _bool("ENABLE_DEMO_TRADING"), starting_balance,
         max_loss, daily_target, target_balance, spread, poll)
