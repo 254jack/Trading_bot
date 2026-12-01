@@ -334,8 +334,8 @@ def _try_trade(mt5, client, settings, symbol: str, last_candle_epoch: int) -> No
     volume_min = float(info.volume_min)
     volume_max = float(info.volume_max)
     volume_step = float(info.volume_step)
-    if (not math.isclose(TRADE_VOLUME / volume_step,
-                         round(TRADE_VOLUME / volume_step), abs_tol=1e-8)
+    if (not math.isclose((TRADE_VOLUME - volume_min) / volume_step,
+                         round((TRADE_VOLUME - volume_min) / volume_step), abs_tol=1e-8)
             or TRADE_VOLUME < volume_min - 1e-8
             or TRADE_VOLUME > volume_max + 1e-8):
         print(f"REJECTED: broker volume rules do not support the fixed {TRADE_VOLUME:.2f} lot size "
