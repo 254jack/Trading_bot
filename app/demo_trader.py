@@ -240,7 +240,23 @@ def _try_trade(mt5, client, settings, symbol: str, last_candle_epoch: int) -> No
     if positions is None:
         raise MT5Error(f"Could not inspect open positions: {mt5.last_error()}")
     if len(positions):
-        print("NO TRADE: an open position already exists on this gold symbol.")
+        # Keep the single-position safety rule, but identify the exact live
+        # position(s) reported by MT5. This distinguishes a still-open bot
+        # position from a manual trade or another EA's position.
+        blockers = []
+        for position in positions:
+            magic = getattr(position, "magic", None)
+            owner = "THIS BOT" if magic == MAGIC else "MANUAL/OTHER EA"
+            side = "BUY" if getattr(position, "type", None) == mt5.POSITION_TYPE_BUY else "SELL"
+            blockers.append(
+                f"ticket={getattr(position, 'ticket', 'unknown')} "
+                f"owner={owner} magic={magic} side={side} "
+                f"volume={float(getattr(position, 'volume', 0.0)):.2f} "
+                f"profit={float(getattr(position, 'profit', 0.0)):.2f} USD"
+            )
+        print("NO TRADE: MT5 currently reports an open position on this gold symbol: "
+              + " | ".join(blockers))
+        print("POSITION CHECK: entries remain paused until MT5 returns no open XAUUSD positions.")
         return
     if _already_traded_this_candle(mt5, last_candle_epoch):
         print("NO TRADE: this candle already has a bot order.")
