@@ -57,42 +57,70 @@ def _profit_at_close_price(mt5, position, symbol: str, close_price: float) -> fl
 
 def _trailing_stop_price(mt5, position, symbol: str, tick, info,
                          target_profit: float) -> float | None:
-    """Find a broker-calculated stop price that locks at least target_profit USD."""
+    """Return a broker-valid stop, falling back to the best legal positive-profit stop.
+
+    Stop/freeze distances are treated conservatively and prices are rounded
+    away from the market to the symbol's actual trade tick size.
+    """
     digits = int(info.digits)
-    min_distance = float(getattr(info, "trade_stops_level", 0)) * float(info.point)
+    point = float(info.point)
+    tick_size = float(getattr(info, "trade_tick_size", 0.0) or point)
+    stops_level = float(getattr(info, "trade_stops_level", 0))
+    freeze_level = float(getattr(info, "trade_freeze_level", 0))
+    # Add one trade tick as a race-condition buffer beyond the broker boundary.
+    min_distance = max(stops_level, freeze_level) * point + tick_size
+    epsilon = tick_size * 1e-8
+
+    def round_down(price: float) -> float:
+        return round(math.floor((price + epsilon) / tick_size) * tick_size, digits)
+
+    def round_up(price: float) -> float:
+        return round(math.ceil((price - epsilon) / tick_size) * tick_size, digits)
+
     if position.type == mt5.POSITION_TYPE_BUY:
-        low = float(position.price_open)
-        high = float(tick.bid) - min_distance
-        if high <= low:
+        # A BUY position closes at Bid. Its SL must remain below Bid.
+        legal_boundary = round_down(float(tick.bid) - min_distance)
+        if legal_boundary <= float(position.price_open):
             return None
-        if _profit_at_close_price(mt5, position, symbol, high) < target_profit:
+        boundary_profit = _profit_at_close_price(mt5, position, symbol, legal_boundary)
+        if boundary_profit <= 0:
             return None
+        if boundary_profit + 1e-8 < target_profit:
+            # The requested cash lock is unreachable; protect the maximum
+            # positive amount the broker currently permits instead.
+            return legal_boundary
+        low, high = float(position.price_open), legal_boundary
         for _ in range(60):
             mid = (low + high) / 2
             if _profit_at_close_price(mt5, position, symbol, mid) >= target_profit:
                 high = mid
             else:
                 low = mid
-        candidate = _normalise_price(high, digits)
-        if candidate > float(tick.bid) - min_distance + float(info.point) / 2:
-            return None
+        candidate = round_down(high)
+        if candidate > legal_boundary:
+            candidate = legal_boundary
     else:
-        low = float(tick.ask) + min_distance
-        high = float(position.price_open)
-        if low >= high:
+        # A SELL position closes at Ask. Its SL must remain above Ask.
+        legal_boundary = round_up(float(tick.ask) + min_distance)
+        if legal_boundary >= float(position.price_open):
             return None
-        if _profit_at_close_price(mt5, position, symbol, low) < target_profit:
+        boundary_profit = _profit_at_close_price(mt5, position, symbol, legal_boundary)
+        if boundary_profit <= 0:
             return None
+        if boundary_profit + 1e-8 < target_profit:
+            return legal_boundary
+        low, high = legal_boundary, float(position.price_open)
         for _ in range(60):
             mid = (low + high) / 2
             if _profit_at_close_price(mt5, position, symbol, mid) >= target_profit:
                 low = mid
             else:
                 high = mid
-        candidate = _normalise_price(low, digits)
-        if candidate < float(tick.ask) + min_distance - float(info.point) / 2:
-            return None
-    if _profit_at_close_price(mt5, position, symbol, candidate) + 1e-8 < target_profit:
+        candidate = round_up(low)
+        if candidate < legal_boundary:
+            candidate = legal_boundary
+
+    if _profit_at_close_price(mt5, position, symbol, candidate) <= 0:
         return None
     return candidate
 
@@ -123,8 +151,12 @@ def _manage_trailing_stops(mt5, symbol: str) -> None:
         new_stop = _trailing_stop_price(mt5, position, symbol, tick, info, lock_target)
         if new_stop is None:
             print(f"TRAILING WAIT: ticket={position.ticket}; +{floating_profit:.2f} USD reached, "
-                  "but broker stop-distance rules do not yet allow the protective stop.")
+                  "but broker stop/freeze distance does not yet permit a positive-profit SL.")
             continue
+        protected_profit = _profit_at_close_price(mt5, position, symbol, new_stop)
+        if protected_profit + 1e-8 < lock_target:
+            print(f"TRAILING ADJUSTED: ticket={position.ticket}; requested lock=+{lock_target:.2f} USD, "
+                  f"using closest broker-permitted SL protecting approximately +{protected_profit:.2f} USD.")
         old_stop = float(getattr(position, "sl", 0.0))
         point = float(info.point)
         improves = (new_stop > old_stop + point / 2 if position.type == mt5.POSITION_TYPE_BUY
